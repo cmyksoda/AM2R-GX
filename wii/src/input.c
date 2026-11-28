@@ -38,6 +38,7 @@ static int home_held;
 static u32 polled_wheld; /* the last poll's reading, test hooks included */
 static u16 polled_gcheld;
 static WiiPad pad_in_use = WII_PAD_CLASSIC;
+static int remote = WPAD_CHAN_0; /* the Remote slot that is read */
 static bool classic_is_wiiu;
 static bool ds3_in_use; /* the Classic in use is a DualShock standing in for one */
 static float rumble_level;
@@ -477,6 +478,22 @@ static void wii_pad_defaults(Runner *runner)
 	set_global_num(vm, "opmslstyle", 0);
 }
 
+/* A bare Remote plays nothing, so only a Classic Controller or Nunchuk can be in use; HOME alone is not play. */
+static bool remote_used(u32 held, const expansion_t *exp)
+{
+	held &= ~(u32)(WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_HOME);
+	if (exp->type == WPAD_EXP_CLASSIC)
+		return held || exp->classic.ljs.mag > STICK_DIGITAL;
+	if (exp->type == WPAD_EXP_NUNCHUK)
+		return held || exp->nunchuk.js.mag > STICK_DIGITAL;
+	return false;
+}
+
+static WiiPad pad_of(const expansion_t *exp)
+{
+	return exp->type == WPAD_EXP_CLASSIC ? WII_PAD_CLASSIC : WII_PAD_NUNCHUK;
+}
+
 /* Sticky: an idle frame keeps the last controller, so a GameCube player's names do not flip back when the pad rests.
  * A plugged-in Classic wins; otherwise a stick pushed as far as a d-pad press counts like a button. */
 static void note_pad(u32 wheld, u16 gcheld, const s8 *sticks, const expansion_t *exp)
@@ -490,8 +507,7 @@ static void note_pad(u32 wheld, u16 gcheld, const s8 *sticks, const expansion_t 
 		 fabsf(gc_axis(sticks[2])) > STICK_DIGITAL || PAD_TriggerL(0) > GC_TRIGGER_PRESS ||
 		 PAD_TriggerR(0) > GC_TRIGGER_PRESS)
 		pad_in_use = WII_PAD_GAMECUBE;
-	else if (exp->type == WPAD_EXP_NUNCHUK &&
-		 ((wheld & ~(u32)(WPAD_BUTTON_HOME)) || exp->nunchuk.js.mag > STICK_DIGITAL))
+	else if (exp->type == WPAD_EXP_NUNCHUK && remote_used(wheld, exp))
 		pad_in_use = WII_PAD_NUNCHUK;
 	if (pad_in_use != was)
 		logInfo("pad in use: %s\n", pad_in_use == WII_PAD_CLASSIC ? "Classic" :
@@ -521,6 +537,31 @@ static bool pad_locked(Runner *runner)
 			pad_in_use == WII_PAD_CLASSIC ? "Classic" :
 			pad_in_use == WII_PAD_GAMECUBE ? "GameCube" : "Nunchuk");
 	return locked;
+}
+
+/* A Wii U Pro Controller joins as player 2 beside the Remote that started the game (RetroGen), so a controller used
+ * on another slot moves play there: freely at the title, in play only once the slot in use has lost its Remote. */
+static void pick_remote(bool locked)
+{
+	expansion_t exp;
+	u32 type;
+	int chan;
+
+	if (locked && WPAD_Probe(remote, &type) != WPAD_ERR_NO_CONTROLLER)
+		return;
+	for (chan = WPAD_CHAN_0; chan <= WPAD_CHAN_3; chan++) {
+		if (chan == remote || WPAD_Probe(chan, &type) != WPAD_ERR_NONE)
+			continue;
+		WPAD_Expansion(chan, &exp);
+		if (!remote_used(WPAD_ButtonsHeld(chan), &exp) || (locked && pad_of(&exp) != pad_in_use))
+			continue;
+		if (wiiu_motor)
+			WPAD_Rumble(remote, 0);
+		wiiu_motor = false;
+		remote = chan;
+		logInfo("remote slot in use: %d\n", remote + 1);
+		return;
+	}
 }
 
 WiiPad WiiInput_pad(void)
@@ -558,7 +599,7 @@ static void set_motors(bool on)
 		gc_motor = gc;
 	}
 	if (wiiu != wiiu_motor) {
-		WPAD_Rumble(WPAD_CHAN_0, wiiu);
+		WPAD_Rumble(remote, wiiu);
 		wiiu_motor = wiiu;
 	}
 }
@@ -600,7 +641,7 @@ void WiiInput_stopRumble(void)
 	PAD_ControlMotor(PAD_CHAN0, PAD_MOTOR_STOP_HARD);
 	INPUT_GCAdapterRumble(0, false);
 	Ds3_rumble(0.0f);
-	WPAD_Rumble(WPAD_CHAN_0, 0);
+	WPAD_Rumble(remote, 0);
 	gc_motor = wiiu_motor = false;
 }
 
@@ -630,7 +671,7 @@ void WiiInput_init(void)
 	WPAD_Init();
 	PAD_Init();
 	Ds3_init();
-	WPAD_SetDataFormat(WPAD_CHAN_0, WPAD_FMT_BTNS_ACC);
+	WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC);
 	home_held = 0;
 }
 
@@ -675,12 +716,13 @@ void WiiInput_poll(Runner *runner)
 
 	WPAD_ScanPads();
 	PAD_ScanPads();
-	wheld = WPAD_ButtonsHeld(0);
+	pick_remote(pad_locked(runner));
+	wheld = WPAD_ButtonsHeld(remote);
 	gcheld = PAD_ButtonsHeld(0);
 	sticks[0] = PAD_StickX(0);
 	sticks[1] = PAD_StickY(0);
 	sticks[2] = PAD_SubStickY(0);
-	WPAD_Expansion(0, &exp);
+	WPAD_Expansion(remote, &exp);
 	merge_ds3(runner, &wheld, &exp);
 	Wii_hooksPad(runner, &wheld, &gcheld, &exp, sticks);
 	polled_wheld = wheld;
@@ -751,13 +793,17 @@ bool WiiInput_shouldQuit(void)
 {
 	u32 w;
 	u16 g;
+	int chan;
 
 	if (!SYS_MainLoop())
 		return true;
 
 	WPAD_ScanPads();
 	PAD_ScanPads();
-	w = WPAD_ButtonsHeld(0) | polled_wheld;
+	/* HOME quits from any Remote, the one that started the game included */
+	w = polled_wheld;
+	for (chan = WPAD_CHAN_0; chan <= WPAD_CHAN_3; chan++)
+		w |= WPAD_ButtonsHeld(chan);
 	g = PAD_ButtonsHeld(0) | polled_gcheld;
 	if ((w & (WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_HOME)) || (g & GC_QUIT) == GC_QUIT) {
 		if (++home_held == HOME_HOLD_FRAMES)

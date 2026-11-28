@@ -47,6 +47,7 @@ Hold **HOME** for a second (Wii Remote or Classic Controller), **PS** on a DualS
 
 In menus, **A** selects and **B** goes back on every Nintendo controller; on a DualShock or DualSense, **Cross** selects and **Circle** goes back.
 
+- **More than one Wii Remote**: the game reads all four player slots. Press a button at the title screen on the Classic Controller, Wii U Pro Controller or Nunchuk you want to play with, and that one is used, whichever slot it's in. So a Wii U Pro Controller that connects as player 2, next to the Wii Remote that started the game, works without reconnecting anything. During play only that controller is read; if it switches off, another one of the same kind takes over when you press a button on it.
 - **GameCube controller adapter** (Wii U in Wii mode): Nintendo's WUP-028 or a clone switched to Wii U mode. Plug the controller into port 1, and the adapter's gray power cable too for rumble.
 - **DualShock 3, DualShock 4 or DualSense**: USB cable only. It plays as a Classic Controller with PlayStation button prompts, rumble, and the defaults in the table above. On a DualShock 4, Share and Options work as Select and Start, and the prompts call them that; a DualSense's Create button works as Share. DualSense Edge is untested.
 
