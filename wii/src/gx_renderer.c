@@ -2397,7 +2397,8 @@ static bool gx_is_effect(const char *name)
 {
 	unsigned k;
 
-	if (!name || name[0] != 's' || gx_contains_nocase(name, "door")) /* area 4's blast door is scenery */
+	/* area 4's blast door is scenery, and so are Randovania's unexplored map cells */
+	if (!name || name[0] != 's' || gx_contains_nocase(name, "door") || gx_contains_nocase(name, "unexplored"))
 		return false;
 	for (k = 0; k < sizeof GX_EFFECT_WORDS / sizeof GX_EFFECT_WORDS[0]; k++)
 		if (gx_contains_nocase(name, GX_EFFECT_WORDS[k]))
