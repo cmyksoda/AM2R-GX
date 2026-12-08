@@ -6,7 +6,7 @@ HOST_BUILD := build/host
 SHA := d05526846e75449295ed2596bd86e9db0108408a
 AM2R_DATA ?= working/extracted/win11
 SD_GAME := dist/apps/am2r/game
-DOLPHIN_USER := project-notes/research/evidence-I/dolphin-user
+DOLPHIN_USER := project-data/dolphin-user
 # HOOKS=0 leaves the local test hooks and the per-script profiler out of the build (make release does).
 HOOKS ?= 1
 # Build jobs: the PC is often shared with other emulator runs.
