@@ -577,7 +577,8 @@ bool WiiInput_isDs3(void)
 /* A Classic Controller would buzz the Remote it hangs from; a Wii U Pro Controller has its own motor. */
 bool WiiInput_hasRumble(void)
 {
-	return pad_in_use == WII_PAD_GAMECUBE || (pad_in_use == WII_PAD_CLASSIC && (classic_is_wiiu || ds3_in_use));
+	return pad_in_use == WII_PAD_GAMECUBE ||
+	       (pad_in_use == WII_PAD_CLASSIC && (classic_is_wiiu || (ds3_in_use && Ds3_hasMotor())));
 }
 
 /* AM2R calls gamepad_set_vibration every step while its Vibration option is on, so a step without a call stops. */
@@ -690,7 +691,7 @@ static void merge_ds3(Runner *runner, u32 *wheld, expansion_t *exp)
 		return;
 	ang = atan2f(ds3.x, ds3.y) * (180.0f / (float)M_PI);
 	if (!ds3_in_use)
-		logInfo("pad in use: DualShock (as a Classic)\n");
+		logInfo("pad in use: %s (as a Classic)\n", Ds3_name());
 	ds3_in_use = true;
 	*wheld |= ds3.classic;
 	memset(exp, 0, sizeof *exp);
@@ -748,7 +749,8 @@ void WiiInput_poll(Runner *runner)
 		map_menus(runner->vmContext, false);
 		menu_slots = menu_slots_for_pad();
 		map_menus(runner->vmContext, true);
-		logInfo("menu buttons: %s\n", !menu_slots ? "real" : menu_slots == playstationMenus ? "Cross = OK" :
+		logInfo("menu buttons: %s\n", !menu_slots ? "real" : menu_slots == playstationMenus ?
+			(Ds3_isPlaystation() ? "Cross = OK" : "SideWinder A = OK") :
 			menu_slots == classicMenus ? "Classic (A = OK)" : "Nunchuk (A = OK)");
 	}
 	drive_rumble();

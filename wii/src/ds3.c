@@ -15,6 +15,10 @@
 #define DS4V2_PID 0x09cc
 #define DS5_PID 0x0ce6
 #define DS5_EDGE_PID 0x0df2
+#define MS_VID 0x045e
+#define SIDEWINDER_PID 0x0007 /* SideWinder Game Pad USB */
+#define SIDEWINDER_BYTES 4
+#define SIDEWINDER_LOG_REPORTS 32 /* changed reports logged per connection, so a tester's log shows the layout */
 #define DS3_IN_ENDPOINT 0x81
 #define DS4_IN_ENDPOINT 0x84
 #define DS4_OUT_ENDPOINT 0x03
@@ -62,7 +66,10 @@ static bool ready, shown;
 static bool lit; /* the LED/light bar report has gone out for this connection */
 static Ds3Pad last;
 /* A DS4 or DualSense streams reports on its own and shares endpoints; only a DS3 needs waking */
-static enum { PAD_DS3, PAD_DS4, PAD_DS5 } kind;
+static enum { PAD_DS3, PAD_DS4, PAD_DS5, PAD_SIDEWINDER } kind;
+static u8 sw_endpoint;
+static u16 sw_bytes;
+static int sw_logged;
 static bool edge; /* a DualSense Edge takes only the newer rumble mode */
 static u8 rumble_want, rumble_sent; /* big motor force; the small one runs at full when it is past half */
 static volatile bool sending; /* the transfer in flight is a rumble report, not a read */
@@ -147,6 +154,59 @@ static void start_ds3(u32 device_id)
 		(int)host, (int)in);
 }
 
+/* Nobody has published the SideWinder's endpoint, so it comes from the HID interface's descriptors. */
+static bool find_endpoint(void)
+{
+	usb_devdesc desc;
+	int c, i, e;
+
+	sw_endpoint = 0;
+	if (USB_GetDescriptors(fd, &desc) < 0)
+		return false;
+	for (c = 0; c < desc.bNumConfigurations && !sw_endpoint; c++) {
+		const usb_configurationdesc *cfg = &desc.configurations[c];
+
+		for (i = 0; i < cfg->bNumInterfaces && !sw_endpoint; i++) {
+			const usb_interfacedesc *itf = &cfg->interfaces[i];
+
+			for (e = 0; itf->bInterfaceClass == USB_CLASS_HID && e < itf->bNumEndpoints; e++) {
+				const usb_endpointdesc *ep = &itf->endpoints[e];
+
+				if ((ep->bmAttributes & 3) == USB_ENDPOINT_INTERRUPT && (ep->bEndpointAddress & USB_ENDPOINT_IN)) {
+					sw_endpoint = ep->bEndpointAddress;
+					sw_bytes = ep->wMaxPacketSize;
+					logInfo("SideWinder: endpoint %02x, packet %u, interval %u\n", sw_endpoint,
+						(unsigned)sw_bytes, (unsigned)ep->bInterval);
+					break;
+				}
+			}
+		}
+	}
+	USB_FreeDescriptors(&desc);
+	return sw_endpoint != 0;
+}
+
+static bool open_sidewinder(u32 device_id)
+{
+	if (USB_OpenDevice(device_id, MS_VID, SIDEWINDER_PID, &fd) < 0) {
+		fd = -1;
+		return false;
+	}
+	kind = PAD_SIDEWINDER;
+	pad_name = "SideWinder";
+	lit = true;
+	rumble_sent = rumble_want = 0;
+	sw_logged = 0;
+	if (!find_endpoint()) {
+		sw_endpoint = 0x81;
+		sw_bytes = 8;
+		logInfo("SideWinder: no endpoint in its descriptors, trying 81\n");
+	}
+	sw_bytes = sw_bytes < SIDEWINDER_BYTES ? SIDEWINDER_BYTES : sw_bytes > 64 ? 64 : sw_bytes;
+	logInfo("SideWinder: connected (device %08x)\n", (unsigned)device_id);
+	return true;
+}
+
 static bool open_pad(void)
 {
 	usb_device_entry list[MAX_DEVICES];
@@ -157,6 +217,8 @@ static bool open_pad(void)
 	if (USB_GetDeviceList(list, MAX_DEVICES, USB_CLASS_HID, &count) < 0)
 		return false;
 	for (i = 0; i < count; i++) {
+		if (list[i].vid == MS_VID && list[i].pid == SIDEWINDER_PID)
+			return open_sidewinder(list[i].device_id);
 		if (list[i].vid != SONY_VID ||
 		    (list[i].pid != DS3_PID && list[i].pid != DS4_PID && list[i].pid != DS4V2_PID &&
 		     list[i].pid != DS5_PID && list[i].pid != DS5_EDGE_PID))
@@ -302,6 +364,41 @@ static bool parse(const u8 *r)
 	return true;
 }
 
+/* 4 bytes, no report ID: X and Y read 00 / 3F / 7F (left or up / center / right or down), then A B C X Y Z L R, then
+ * Start and Mode. Faces map by position: A bottom, B right, X left, Y top. */
+static bool parse_sidewinder(const u8 *r)
+{
+	static const u32 buttons[8] = {
+		WPAD_CLASSIC_BUTTON_B, WPAD_CLASSIC_BUTTON_A, WPAD_CLASSIC_BUTTON_ZR, WPAD_CLASSIC_BUTTON_Y,
+		WPAD_CLASSIC_BUTTON_X, WPAD_CLASSIC_BUTTON_ZL, WPAD_CLASSIC_BUTTON_FULL_L, WPAD_CLASSIC_BUTTON_FULL_R,
+	};
+	static u8 prev[SIDEWINDER_BYTES];
+	u32 held = 0;
+	int i;
+
+	if (result < SIDEWINDER_BYTES)
+		return false;
+	if ((memcmp(prev, r, sizeof prev) != 0 || !sw_logged) && sw_logged < SIDEWINDER_LOG_REPORTS) {
+		sw_logged++;
+		logInfo("SideWinder: report %02x %02x %02x %02x\n", r[0], r[1], r[2], r[3]);
+	}
+	memcpy(prev, r, sizeof prev);
+	held |= r[0] < 0x20 ? WPAD_CLASSIC_BUTTON_LEFT : r[0] > 0x5f ? WPAD_CLASSIC_BUTTON_RIGHT : 0;
+	held |= r[1] < 0x20 ? WPAD_CLASSIC_BUTTON_UP : r[1] > 0x5f ? WPAD_CLASSIC_BUTTON_DOWN : 0;
+	for (i = 0; i < 8; i++)
+		if (r[2] & (1u << i))
+			held |= buttons[i];
+	if (r[3] & 1)
+		held |= WPAD_CLASSIC_BUTTON_PLUS;
+	if (r[3] & 2)
+		held |= WPAD_CLASSIC_BUTTON_MINUS;
+	if ((r[3] & 3) == 3)
+		held = WPAD_CLASSIC_BUTTON_HOME; /* the pad has no HOME: Start + Mode held quits */
+	last.classic = held;
+	last.x = last.y = 0.0f;
+	return true;
+}
+
 void Ds3_init(void)
 {
 	USB_Initialize();
@@ -321,7 +418,8 @@ bool Ds3_poll(Ds3Pad *out)
 		if (!buffers() || !open_pad())
 			return false;
 	}
-	if (busy && ++waited > STUCK_FRAMES) {
+	/* the SideWinder may answer only when a button changes, so a quiet one is not a stuck one */
+	if (busy && kind != PAD_SIDEWINDER && ++waited > STUCK_FRAMES) {
 		logInfo("%s: no answer for %d frames, closed\n", pad_name, STUCK_FRAMES);
 		close_pad();
 		return false;
@@ -335,7 +433,7 @@ bool Ds3_poll(Ds3Pad *out)
 			close_pad();
 			return false;
 		}
-		fresh = ready && !sending && parse(buf->report);
+		fresh = ready && !sending && (kind == PAD_SIDEWINDER ? parse_sidewinder(buf->report) : parse(buf->report));
 		ready = !sending;
 		sending = false;
 		/* LED 1 waits for the first report, as in EGC, so a lit LED tells a tester reports are arriving */
@@ -351,9 +449,9 @@ bool Ds3_poll(Ds3Pad *out)
 			return true;
 		}
 		busy = true;
-		r = USB_ReadIntrMsgAsync(fd, kind == PAD_DS3 ? DS3_IN_ENDPOINT : DS4_IN_ENDPOINT,
-					 kind == PAD_DS3 ? REPORT_BYTES : DS4_REPORT_BYTES, buf->report, on_report,
-					 (void *)generation);
+		r = USB_ReadIntrMsgAsync(fd, kind == PAD_SIDEWINDER ? sw_endpoint : kind == PAD_DS3 ? DS3_IN_ENDPOINT :
+					 DS4_IN_ENDPOINT, kind == PAD_SIDEWINDER ? sw_bytes : kind == PAD_DS3 ? REPORT_BYTES :
+					 DS4_REPORT_BYTES, buf->report, on_report, (void *)generation);
 		if (r < 0) {
 			busy = false;
 			logInfo("%s: report request failed (%d)\n", pad_name, (int)r);
@@ -373,5 +471,21 @@ void Ds3_shutdown(void)
 
 void Ds3_rumble(float level)
 {
-	rumble_want = level <= 0.0f ? 0 : level >= 1.0f ? 0xff : (u8)(level * 255.0f);
+	if (Ds3_hasMotor())
+		rumble_want = level <= 0.0f ? 0 : level >= 1.0f ? 0xff : (u8)(level * 255.0f);
+}
+
+bool Ds3_hasMotor(void)
+{
+	return kind != PAD_SIDEWINDER;
+}
+
+bool Ds3_isPlaystation(void)
+{
+	return kind != PAD_SIDEWINDER;
+}
+
+const char *Ds3_name(void)
+{
+	return kind == PAD_SIDEWINDER ? "SideWinder" : "DualShock";
 }

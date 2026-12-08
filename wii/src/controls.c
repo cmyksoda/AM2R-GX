@@ -2,6 +2,7 @@
 
 #include "am2r.h"
 #include "assets.h"
+#include "ds3.h"
 #include "gml_array.h"
 #include "gx_renderer.h"
 #include "input.h"
@@ -28,6 +29,7 @@
 #define XJOY_EXIT 15
 #define XJOY_TITLE 50 /* its op[] slot for the title */
 #define OP_SLOTS 64 /* the options screens file rows from 0 and titles, headers and Back from 50 */
+#define XBOX_NAMES 0
 #define PLAYSTATION_NAMES 1
 #define NINTENDO_NAMES 2
 
@@ -195,10 +197,11 @@ static bool nintendo_names(Runner *runner)
 	       NINTENDO_NAMES;
 }
 
-/* The game's PlayStation prompts for a DualShock (its face slots go by position, as ours do), Nintendo Pro else. */
+/* The game's PlayStation prompts for a DualShock and Xbox ones for a SideWinder (their face slots go by position, as
+ * ours do), Nintendo Pro else. */
 static int pinned_names(void)
 {
-	return WiiInput_isDs3() ? PLAYSTATION_NAMES : NINTENDO_NAMES;
+	return !WiiInput_isDs3() ? NINTENDO_NAMES : Ds3_isPlaystation() ? PLAYSTATION_NAMES : XBOX_NAMES;
 }
 
 static int last_pin = NINTENDO_NAMES;
@@ -828,7 +831,7 @@ static void scanline_value(Runner *runner, Instance *menu)
 	/* against last frame's pin: a pad switch that changes the prompt style is no step */
 	if (config != last_pin && curropt >= 0 &&
 	    RValue_toInt32(Instance_getSelfVar(runner->vmContext->globalScopeInstance, curropt)) == row)
-		Overscan_stepScanlines(config > last_pin ? 1 : -1);
+		Overscan_stepScanlines(config == last_pin + 1 ? 1 : -1); /* Left from 0 wraps to the top */
 	pin_nintendo_names(runner);
 	if (Overscan_scanlines()) {
 		snprintf(level, sizeof level, "%d%%", Overscan_scanlines() * 25);
