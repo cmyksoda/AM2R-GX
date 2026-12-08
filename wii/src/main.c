@@ -88,6 +88,7 @@ int main(int argc, char **argv)
 	log_mallinfo("boot");
 
 	WiiPatcher_run();
+	WiiVideo_leaveConsole();
 	WiiLog_sync();
 	if (access(WII_DATA_WIN, R_OK) != 0) {
 		snprintf(why, sizeof why,

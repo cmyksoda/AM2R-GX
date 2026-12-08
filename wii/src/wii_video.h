@@ -26,6 +26,7 @@ bool WiiVideo_is480p(void);
 void WiiVideo_set240p(bool on); /* from the next frame on */
 /* Text console on its own XFB: the panic screen and the patcher's progress display. */
 bool WiiVideo_console(void);
+void WiiVideo_leaveConsole(void); /* the game's width back, after the patcher */
 void WiiVideo_panic(const char *title, const char *body, bool showLog);
 
 #endif

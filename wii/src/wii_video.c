@@ -39,6 +39,7 @@ static void *fifo;
 static bool inited;
 static bool first_present = true;
 static bool wide;
+static bool consoleShown;
 
 /* A PAL console follows its own 50/60 Hz setting (EuRGB60), as licensed games do: a TV that cannot take PAL60
  * belongs to a console set to 50 Hz. 50 Hz is the 480-line EFB scaled onto 576 interlaced lines. */
@@ -404,6 +405,16 @@ void WiiVideo_setActiveWidth(int w)
 	logInfo("VI active width %u (origin %u)\n", rmode->viWidth, rmode->viXOrigin);
 }
 
+/* The patcher's VIDEO_Init put back the mode's own width. */
+void WiiVideo_leaveConsole(void)
+{
+	if (!consoleShown || !rmode)
+		return;
+	consoleShown = false;
+	VIDEO_Configure(rmode);
+	VIDEO_Flush();
+}
+
 GXRModeObj *WiiVideo_rmode(void)
 {
 	return rmode;
@@ -459,6 +470,7 @@ bool WiiVideo_console(void)
 	if (m->viTVMode & VI_NON_INTERLACE)
 		VIDEO_WaitVSync();
 	printf("\x1b[2J");
+	consoleShown = true;
 	return true;
 }
 
