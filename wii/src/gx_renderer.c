@@ -1607,6 +1607,60 @@ static void gx_picture_rect(int w, int h, int *x, int *y, int *pw, int *ph)
 	*ph = h - 2 * ov;
 }
 
+static void *gx_surf_memalign(GxRenderer *gx, u32 bytes);
+
+/* The host framebuffer has no texture of its own: a surface bound over drawing on it in Draw GUI (Randovania's seeds set
+ * gui_surface as the target there) keeps a copy of the EFB here until the host is bound again (issue #12). */
+static u8 *hostCopy;
+static bool hostCopied, hostDrawn; /* hostDrawn: the host holds drawing this frame, though a rebind clears targetDirty */
+static GXTexObj hostCopyObj;
+
+static int hostSaves;
+
+static void gx_save_host(GxRenderer *gx, int32_t id)
+{
+	u16 w = (u16)WiiVideo_fbWidth(), h = (u16)WiiVideo_efbHeight();
+
+	if (!hostCopy) {
+		hostCopy = gx_surf_memalign(gx, surf_bytes(WII_FB_W, WII_FB_H));
+		if (!hostCopy)
+			return;
+		DCInvalidateRange(hostCopy, surf_bytes(WII_FB_W, WII_FB_H));
+	}
+	if (hostSaves++ < 3)
+		logInfo("GX: picture kept under surface %d (frame %u)\n", (int)id, (unsigned)gx->frameCounter);
+	GX_Flush();
+	GX_SetTexCopySrc(0, 0, w, h);
+	GX_SetTexCopyDst(w, h, SURF_TEX_FMT, GX_FALSE);
+	GX_CopyTex(hostCopy, GX_FALSE);
+	GX_PixModeSync();
+	GX_InvalidateTexAll();
+	GX_InitTexObj(&hostCopyObj, hostCopy, w, h, SURF_TEX_FMT, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObjFilterMode(&hostCopyObj, GX_NEAR, GX_NEAR);
+	gx->texBound = false;
+	hostCopied = true;
+}
+
+static void gx_restore_host(GxRenderer *gx, int w, int h)
+{
+	hostCopied = false;
+	gx_vtx_fmt();
+	gx_viewport(0, 0, w, h);
+	gx_ortho(0, (float)h, 0, (float)w);
+	gx_bind_tex(gx, &hostCopyObj, NULL);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+	GX_SetColorUpdate(GX_TRUE);
+	GX_SetAlphaUpdate(GX_TRUE);
+	GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+	emit_quad_raw(0, 0, (float)w, 0, (float)w, (float)h, 0, (float)h, 0, 0, 1, 0, 1, 1, 0, 1,
+		      255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
+	gx_apply_blend(gx);
+	gx_apply_alpha_test(gx);
+	GX_SetColorUpdate(gx->colorWriteR || gx->colorWriteG || gx->colorWriteB);
+	GX_SetAlphaUpdate(gx->colorWriteA);
+}
+
 static void gx_bind_host(GxRenderer *gx)
 {
 	/* Physical output is always the full framebuffer, whatever window size the game set. */
@@ -1620,10 +1674,14 @@ static void gx_bind_host(GxRenderer *gx)
 	/* Don't recopy the app surface from an EFB that set_target/clear already stomped. */
 	if (gx->currentTarget != gx->appSurfId)
 		gx_flush_target(gx);
+	if (gx->currentTarget == HOST_TARGET && gx->targetDirty)
+		hostDrawn = true;
 	gx->currentTarget = HOST_TARGET;
 	gx->targetBound = true;
 	gx->targetDirty = false;
 	gx_cur = gx;
+	if (hostCopied)
+		gx_restore_host(gx, w, h);
 	/* Overscan: squeeze everything into the safe area; the border stays black
 	 * (EFB clears full each present, and the scissor clips to the viewport). */
 	int px, py, pw, ph;
@@ -1652,6 +1710,10 @@ static bool gx_bind_surface(GxRenderer *gx, int32_t id, bool restore)
 	/* Setting the target already in the EFB keeps drawing into it; a restore would repaint its last copy
 	 * over the frame. */
 	live = gx->currentTarget == id && gx->targetBound;
+	/* only in the GUI pass: stock AM2R binds none there, and a room's creation binds after the draw, as in 1.3.3 */
+	if (!live && gx->currentTarget == HOST_TARGET && gx->targetBound && (gx->targetDirty || hostDrawn) &&
+	    gx->base.runner && gx->base.runner->inGuiPass)
+		gx_save_host(gx, id);
 	if (!live)
 		gx_flush_target(gx);
 	gx->currentTarget = id;
@@ -2751,6 +2813,13 @@ void GxRenderer_present(void)
 }
 
 /* CRT scanlines, 480p only: the lower half of each game line darkened (240p has real ones, 480i would flicker). */
+void GxRenderer_copied(void)
+{
+	hostDrawn = hostCopied = false;
+	if (gx_cur && gx_cur->currentTarget == HOST_TARGET)
+		gx_cur->targetDirty = false;
+}
+
 void GxRenderer_scanlines(void)
 {
 	GxRenderer *gx = gx_cur;
