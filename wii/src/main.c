@@ -10,6 +10,7 @@
 #include "wii_paths.h"
 #include "wii_video.h"
 
+#include <ctype.h>
 #include <gccore.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -28,6 +29,40 @@ static void wait_home(const char *why, bool haveLog)
 			break;
 		VIDEO_WaitVSync();
 	}
+}
+
+/* GameMaker saves under the game's name (GEN8), so a mod that renames its game keeps its saves apart from AM2R's, as on a
+ * PC; Randovania's AM2R_RDV deletes the saves it can't read. */
+static void pick_save_folder(char *dir, size_t size)
+{
+	u8 head[60], raw[4];
+	char name[33] = "";
+	u32 at, len, i;
+	FILE *f = fopen(WII_DATA_WIN, "rb");
+
+	if (f && fread(head, 1, sizeof head, f) == sizeof head && memcmp(head, "FORM", 4) == 0 &&
+	    memcmp(head + 8, "GEN8", 4) == 0) {
+		at = head[56] | head[57] << 8 | head[58] << 16 | (u32)head[59] << 24;
+		if (at >= 4 && fseek(f, (long)at - 4, SEEK_SET) == 0 && fread(raw, 1, 4, f) == 4) {
+			len = raw[0] | raw[1] << 8 | raw[2] << 16 | (u32)raw[3] << 24;
+			if (len > 0 && len < sizeof name && fread(name, 1, len, f) == len)
+				name[len] = '\0';
+		}
+	}
+	if (f)
+		fclose(f);
+	for (i = 0; name[i]; i++)
+		if (!isalnum((unsigned char)name[i]) && name[i] != '_' && name[i] != '-')
+			name[i] = '_';
+	if (!name[0] || strcmp(name, "AM2R") == 0) {
+		snprintf(dir, size, "%s/save", WII_APP_DIR);
+		return;
+	}
+	snprintf(dir, size, "%s/mod_saves", WII_APP_DIR);
+	mkdir(dir, 0777);
+	snprintf(dir, size, "%s/mod_saves/%s", WII_APP_DIR, name);
+	mkdir(dir, 0777);
+	logInfo("saves for \"%s\" go in %s\n", name, dir);
 }
 
 static void log_mallinfo(const char *when)
@@ -115,6 +150,7 @@ int main(int argc, char **argv)
 	args.lazyAudio = true;
 	args.renderer = NOOP;
 	args.dataWinPath = WII_DATA_WIN;
+	pick_save_folder(saveDir, sizeof saveDir);
 	args.saveFolder = saveDir;
 
 	if ((tape = Wii_hooksTape())) {
