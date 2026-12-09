@@ -1609,10 +1609,11 @@ static void gx_picture_rect(int w, int h, int *x, int *y, int *pw, int *ph)
 
 static void *gx_surf_memalign(GxRenderer *gx, u32 bytes);
 
-/* The host framebuffer has no texture of its own: a surface bound over drawing on it in Draw GUI (Randovania's seeds set
- * gui_surface as the target there) keeps a copy of the EFB here until the host is bound again (issue #12). */
+/* The host framebuffer has no texture of its own: a surface bound over drawing on it in Draw GUI (Randovania's seeds
+ * set gui_surface as the target there) keeps a copy of the EFB here until the host is bound again (issue #12). */
 static u8 *hostCopy;
-static bool hostCopied, hostDrawn; /* hostDrawn: the host holds drawing this frame, though a rebind clears targetDirty */
+/* hostDrawn: the host holds drawing this frame, though a rebind clears targetDirty */
+static bool hostCopied, hostDrawn;
 static GXTexObj hostCopyObj;
 
 static int hostSaves;

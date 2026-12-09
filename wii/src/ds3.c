@@ -172,7 +172,8 @@ static bool find_endpoint(void)
 			for (e = 0; itf->bInterfaceClass == USB_CLASS_HID && e < itf->bNumEndpoints; e++) {
 				const usb_endpointdesc *ep = &itf->endpoints[e];
 
-				if ((ep->bmAttributes & 3) == USB_ENDPOINT_INTERRUPT && (ep->bEndpointAddress & USB_ENDPOINT_IN)) {
+				if ((ep->bmAttributes & 3) == USB_ENDPOINT_INTERRUPT &&
+				    (ep->bEndpointAddress & USB_ENDPOINT_IN)) {
 					sw_endpoint = ep->bEndpointAddress;
 					sw_bytes = ep->wMaxPacketSize;
 					logInfo("SideWinder: endpoint %02x, packet %u, interval %u\n", sw_endpoint,
@@ -433,7 +434,8 @@ bool Ds3_poll(Ds3Pad *out)
 			close_pad();
 			return false;
 		}
-		fresh = ready && !sending && (kind == PAD_SIDEWINDER ? parse_sidewinder(buf->report) : parse(buf->report));
+		fresh = ready && !sending &&
+			(kind == PAD_SIDEWINDER ? parse_sidewinder(buf->report) : parse(buf->report));
 		ready = !sending;
 		sending = false;
 		/* LED 1 waits for the first report, as in EGC, so a lit LED tells a tester reports are arriving */
@@ -449,9 +451,12 @@ bool Ds3_poll(Ds3Pad *out)
 			return true;
 		}
 		busy = true;
-		r = USB_ReadIntrMsgAsync(fd, kind == PAD_SIDEWINDER ? sw_endpoint : kind == PAD_DS3 ? DS3_IN_ENDPOINT :
-					 DS4_IN_ENDPOINT, kind == PAD_SIDEWINDER ? sw_bytes : kind == PAD_DS3 ? REPORT_BYTES :
-					 DS4_REPORT_BYTES, buf->report, on_report, (void *)generation);
+		r = USB_ReadIntrMsgAsync(fd,
+					 kind == PAD_SIDEWINDER ? sw_endpoint :
+						 kind == PAD_DS3 ? DS3_IN_ENDPOINT : DS4_IN_ENDPOINT,
+					 kind == PAD_SIDEWINDER ? sw_bytes :
+						 kind == PAD_DS3 ? REPORT_BYTES : DS4_REPORT_BYTES,
+					 buf->report, on_report, (void *)generation);
 		if (r < 0) {
 			busy = false;
 			logInfo("%s: report request failed (%d)\n", pad_name, (int)r);

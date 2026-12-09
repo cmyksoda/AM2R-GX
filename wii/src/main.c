@@ -31,8 +31,8 @@ static void wait_home(const char *why, bool haveLog)
 	}
 }
 
-/* GameMaker saves under the game's name (GEN8), so a mod that renames its game keeps its saves apart from AM2R's, as on a
- * PC; Randovania's AM2R_RDV deletes the saves it can't read. */
+/* GameMaker saves under the game's name (GEN8), so a mod that renames its game keeps its saves apart from AM2R's, as on
+ * a PC; Randovania's AM2R_RDV deletes the saves it can't read. */
 static void pick_save_folder(char *dir, size_t size)
 {
 	u8 head[60], raw[4];
