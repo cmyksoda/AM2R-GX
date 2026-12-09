@@ -7,7 +7,7 @@
 ## What you need
 
 - A Wii (or a Wii U in Wii mode) with the Homebrew Channel, and an SD card or a FAT32 USB drive.
-- A GameCube controller, Wii Remote with Nunchuk, or a Classic Controller. A GameCube controller adapter also works on a Wii U in Wii mode, and a DualShock 3, DualShock 4 or DualSense works on a USB cable; see Controls.
+- A GameCube controller, Wii Remote with Nunchuk, or a Classic Controller. A GameCube controller adapter also works on a Wii U in Wii mode, and a DualShock 3, DualShock 4, DualSense, or SideWinder Game Pad USB works on a USB cable; see Controls.
 - The original **AM2R 1.1** release zip
 
 ## Install
@@ -43,13 +43,14 @@ By default, missiles work in **Hold** style: hold Arm Weapon to use the selected
 | Aim Lock | ZL | Z | d-pad ← or → | L2 |
 | Map / pause | + | Start | + | Start (DS4 and DualSense: Options) |
 
-Hold **HOME** for a second (Wii Remote or Classic Controller), **PS** on a DualShock or DualSense, or **X + B + Start** on a GameCube controller, to return to the Homebrew Channel. **Exit Game** on the title menu does the same.
+Hold **HOME** for a second (Wii Remote or Classic Controller), **PS** on a DualShock or DualSense, **Start + Mode** on a SideWinder, or **X + B + Start** on a GameCube controller, to return to the Homebrew Channel. **Exit Game** on the title menu does the same.
 
-In menus, **A** selects and **B** goes back on every Nintendo controller; on a DualShock or DualSense, **Cross** selects and **Circle** goes back.
+In menus, **A** selects and **B** goes back on every Nintendo controller and on a SideWinder; on a DualShock or DualSense, **Cross** selects and **Circle** goes back.
 
 - **More than one Wii Remote**: the game reads all four player slots. Press a button at the title screen on the Classic Controller, Wii U Pro Controller or Nunchuk you want to play with, and that one is used, whichever slot it's in. So a Wii U Pro Controller that connects as player 2, next to the Wii Remote that started the game, works without reconnecting anything. During play only that controller is read; if it switches off, another one of the same kind takes over when you press a button on it.
 - **GameCube controller adapter** (Wii U in Wii mode): Nintendo's WUP-028 or a clone switched to Wii U mode. Plug the controller into port 1, and the adapter's gray power cable too for rumble.
 - **DualShock 3, DualShock 4 or DualSense**: USB cable only. It plays as a Classic Controller with PlayStation button prompts, rumble, and the defaults in the table above. On a DualShock 4, Share and Options work as Select and Start, and the prompts call them that; a DualSense's Create button works as Share. DualSense Edge is untested.
+- **SideWinder Game Pad USB** (Microsoft, USB ID 045e:0007): USB cable only. It plays as a Classic Controller with Xbox button prompts, which match the pad's own A, B, X, and Y. L and R show as LB and RB, Z and C as LT and RT, and Mode as Back. A is Jump, B is Morph, X is Fire, Y is Weapon Select, L is Aim Diagonal, R is Arm Weapon, Z is Aim Lock, C is Aim Down (with two-button aim), Start is Map / pause, and Mode is Select. It has no rumble.
 
 ## Picture
 
@@ -66,6 +67,16 @@ In menus, **A** selects and **B** goes back on every Nintendo controller; on a D
 ## Note on randomizer
 
 **Randomizer seeds:** a custom seed gives the same item layout every time, on every Wii. It is *almost certainly* not the same layout the PC version gives for that seed, because the Wii build seeds its random numbers differently from GameMaker.
+
+## Randovania
+
+A game patched by [Randovania](https://randovania.org/)'s AM2R randomizer runs on AM2R GX. Its saves go in `mod_saves/AM2R_RDV/` inside the app folder, apart from the normal saves, so a randomized game leaves them alone. This was tested in Dolphin with a game patched by YAMS 2.8.4, the patcher Randovania 12.0.0 uses. Multiworld isn't supported.
+
+1. After the first boot, copy the `apps/am2r/game/` folder from your SD card or USB drive to a PC.
+2. On Windows, add an empty file named `AM2R.exe` to that folder. Randovania only checks that the file exists. On Linux and macOS, Randovania expects a different folder layout, which hasn't been tried with AM2R GX.
+3. In Randovania, choose that folder as the AM2R input folder, and export the game to a new folder.
+4. On the SD card or USB drive, copy `apps/am2r/` to a new folder, such as `apps/am2r-rando/`. Copy everything from the export into its `game/` folder, replacing the files there.
+5. Start that copy from the Homebrew Channel. To tell the two apart, you can change the name in its `meta.xml`.
 
 ## Credits
 
