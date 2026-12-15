@@ -1,0 +1,170 @@
+Reason: a query's dirty members (instances moved or created since the grid's last sync) are tested one by one. On a
+room's first frame every instance is dirty, and Randovania's "unveil blocks" makes each of rm_a3h04's 515 sand blocks ask
+instance_position about its 8 neighbors then: 4,120 questions, each testing all 515 blocks, 2.1 million box tests and
+~1.8 s of black screen on the Wii (issue #14). When a target has 64 or more dirty members and is asked about twice with
+the same members and no box moved (the box epoch), its dirty members are filed by grid cell the way a sync would file
+them, and a question tests only those in its cells. The grid itself is not synced, so its cells keep their order, and
+the hits are still ordered by the target's list, so every answer is the same.
+Upstream: Speed on every platform; the grid's dirty-member handling is ours (0056/0057), so it stays here.
+
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -159,7 +159,10 @@
+     Instance** members;
+     int32_t* objects;
+     bool objectsKnown;
++    uint32_t generation;
+ } DirtyMembers;
++static DirtyMembers* dirtyMembersCache = nullptr;
++static uint32_t dirtyMembersCacheCount = 0;
+ 
+ // The objects whose instances join the target's list: the target and every object with it in its parent chain.
+ static void dirtyMembersFindObjects(Runner* runner, DirtyMembers* dm, int32_t targetObjIndex) {
+@@ -179,14 +182,12 @@
+ }
+ 
+ Instance** Runner_dirtyMembersOf(Runner* runner, int32_t targetObjIndex, int32_t* count) {
+-    static DirtyMembers* cache = nullptr;
+-    static uint32_t cacheCount = 0;
+-    if (cacheCount < runner->dataWin->objt.count) {
+-        cache = (DirtyMembers*) safeRealloc(cache, (size_t) runner->dataWin->objt.count * sizeof(DirtyMembers));
+-        memset(&cache[cacheCount], 0, (size_t) (runner->dataWin->objt.count - cacheCount) * sizeof(DirtyMembers));
+-        cacheCount = runner->dataWin->objt.count;
++    if (dirtyMembersCacheCount < runner->dataWin->objt.count) {
++        dirtyMembersCache = (DirtyMembers*) safeRealloc(dirtyMembersCache, (size_t) runner->dataWin->objt.count * sizeof(DirtyMembers));
++        memset(&dirtyMembersCache[dirtyMembersCacheCount], 0, (size_t) (runner->dataWin->objt.count - dirtyMembersCacheCount) * sizeof(DirtyMembers));
++        dirtyMembersCacheCount = runner->dataWin->objt.count;
+     }
+-    DirtyMembers* dm = &cache[targetObjIndex];
++    DirtyMembers* dm = &dirtyMembersCache[targetObjIndex];
+     if (!dm->objectsKnown) dirtyMembersFindObjects(runner, dm, targetObjIndex);
+     Instance** list = runner->instancesByObject[targetObjIndex];
+     int32_t listCount = (int32_t) arrlen(list);
+@@ -204,11 +205,99 @@
+         dm->objectSum = objectSum;
+         dm->list = list;
+         dm->count = listCount;
++        dm->generation++;
+     }
+     *count = (int32_t) arrlen(dm->members);
+     return dm->members;
+ }
+ 
++// A room's first frame has every instance dirty until the grid's first sync (515 sand blocks x 8 neighbor questions tested
++// 2.1M boxes). A crowd asked about twice with no box moved is filed by cell as a sync would, the grid's own cells left be.
++#define DIRTY_NEAR_MIN 64
++typedef struct {
++    int32_t target;
++    uint32_t generation;
++    uint64_t boxEpoch;
++    SpatialGrid* grid;
++    uint32_t gridWidth, gridHeight;
++} DirtyNearKey;
++static DirtyNearKey dirtyNearBuilt = { .target = -1 }, dirtyNearAsked = { .target = -1 };
++static int32_t** dirtyNearCells = nullptr;
++static int32_t dirtyNearCellCount = 0;
++static int32_t* dirtyNearAlways = nullptr;
++static uint32_t* dirtyNearSeen = nullptr;
++static uint32_t dirtyNearStamp = 0;
++static Instance** dirtyNearPicked = nullptr;
++
++static bool dirtyNearSameKey(const DirtyNearKey* a, const DirtyNearKey* b) {
++    return a->target == b->target && a->generation == b->generation && a->boxEpoch == b->boxEpoch && a->grid == b->grid &&
++           a->gridWidth == b->gridWidth && a->gridHeight == b->gridHeight;
++}
++
++static void dirtyNearBuild(Runner* runner, Instance** members, int32_t memberCount, const DirtyNearKey* key) {
++    SpatialGrid* grid = key->grid;
++    int32_t cellCount = (int32_t) grid->gridWidth * (int32_t) grid->gridHeight;
++    if (cellCount > dirtyNearCellCount) {
++        dirtyNearCells = (int32_t**) safeRealloc(dirtyNearCells, (size_t) cellCount * sizeof(int32_t*));
++        for (int32_t c = dirtyNearCellCount; cellCount > c; c++) dirtyNearCells[c] = nullptr;
++        dirtyNearCellCount = cellCount;
++    }
++    repeat(cellCount, c) arrsetlen(dirtyNearCells[c], 0);
++    arrsetlen(dirtyNearAlways, 0);
++    arrsetlen(dirtyNearSeen, memberCount);
++    repeat(memberCount, m) dirtyNearSeen[m] = 0;
++    dirtyNearStamp = 0;
++    GMLReal limit = 1000000.0;
++    repeat(memberCount, m) {
++        InstanceBBox box = Collision_computeBBox(runner, members[m]);
++        if (!box.valid || !(limit > GMLReal_fabs(box.left) && limit > GMLReal_fabs(box.top) && limit > GMLReal_fabs(box.right) &&
++                            limit > GMLReal_fabs(box.bottom))) {
++            arrput(dirtyNearAlways, (int32_t) m);
++            continue;
++        }
++        SpatialGridRange r = SpatialGrid_computeCellRange(grid, box.left, box.top, box.right, box.bottom);
++        for (int32_t gx = r.minGridX; r.maxGridX >= gx; gx++)
++            for (int32_t gy = r.minGridY; r.maxGridY >= gy; gy++)
++                arrput(dirtyNearCells[SpatialGrid_cellIndex(grid, gx, gy)], (int32_t) m);
++    }
++    dirtyNearBuilt = *key;
++}
++
++Instance** Runner_dirtyMembersNear(Runner* runner, int32_t targetObjIndex, SpatialGridRange range, int32_t* count) {
++    int32_t memberCount;
++    Instance** members = Runner_dirtyMembersOf(runner, targetObjIndex, &memberCount);
++    SpatialGrid* grid = runner->spatialGrid;
++    if (DIRTY_NEAR_MIN > memberCount || grid == nullptr) return nullptr;
++    DirtyNearKey key = { targetObjIndex, dirtyMembersCache[targetObjIndex].generation, SpatialGrid_boxEpoch, grid,
++                         grid->gridWidth, grid->gridHeight };
++    if (!dirtyNearSameKey(&dirtyNearBuilt, &key)) {
++        if (!dirtyNearSameKey(&dirtyNearAsked, &key)) {
++            dirtyNearAsked = key;
++            return nullptr;
++        }
++        dirtyNearBuild(runner, members, memberCount, &key);
++    }
++    if (++dirtyNearStamp == 0) {
++        repeat(memberCount, m) dirtyNearSeen[m] = 0;
++        dirtyNearStamp = 1;
++    }
++    arrsetlen(dirtyNearPicked, 0);
++    for (int32_t gx = range.minGridX; range.maxGridX >= gx; gx++) {
++        for (int32_t gy = range.minGridY; range.maxGridY >= gy; gy++) {
++            int32_t* cell = dirtyNearCells[SpatialGrid_cellIndex(grid, gx, gy)];
++            repeat(arrlen(cell), ci) {
++                int32_t m = cell[ci];
++                if (dirtyNearSeen[m] == dirtyNearStamp) continue;
++                dirtyNearSeen[m] = dirtyNearStamp;
++                arrput(dirtyNearPicked, members[m]);
++            }
++        }
++    }
++    repeat(arrlen(dirtyNearAlways), a) arrput(dirtyNearPicked, members[dirtyNearAlways[a]]);
++    *count = (int32_t) arrlen(dirtyNearPicked);
++    return dirtyNearPicked;
++}
++
+ int32_t Runner_pushInstancesOfObject(Runner* runner, int32_t targetObjIndex) {
+     int32_t base = (int32_t) arrlen(runner->instanceSnapshots);
+ 
+--- a/src/runner.h
++++ b/src/runner.h
+@@ -966,6 +966,8 @@
+ void Runner_clearAllObjectLists(Runner* runner);
+ // The members of instancesByObject[targetObjIndex] whose grid entry is stale (spatialGridDirty), in list order.
+ Instance** Runner_dirtyMembersOf(Runner* runner, int32_t targetObjIndex, int32_t* count);
++// Those of them whose box may meet the cells in range (in no set order), or nullptr: test the whole list instead.
++Instance** Runner_dirtyMembersNear(Runner* runner, int32_t targetObjIndex, SpatialGridRange range, int32_t* count);
+ 
+ // Update The Camera For Basic Views!
+ void Runner_updateCameraViewSimple(GMLCamera* camera);
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -13178,6 +13178,14 @@
+     }
+     int32_t staleCount = bucketCount;
+     Instance** stale = target == INSTANCE_ALL ? bucket : Runner_dirtyMembersOf(runner, target, &staleCount);
++    if (target != INSTANCE_ALL) {
++        int32_t nearCount;
++        Instance** near = Runner_dirtyMembersNear(runner, target, query.range, &nearCount);
++        if (near != nullptr) {
++            stale = near;
++            staleCount = nearCount;
++        }
++    }
+     repeat(staleCount, bi) {
+         Instance* inst = stale[bi];
+         if (!inst->spatialGridDirty || !inst->active || (notme && inst == self)) continue;
