@@ -140,6 +140,21 @@ int32_t WiiSafe_timerSurface(Runner *runner)
 	return first_int(runner, obj, "igt_surface", &var);
 }
 
+/* The surface Randovania's oRoomNameHUD paints the room name into, just under the HUD, or -1 when the seed shows no
+ * names (it never paints the surface then) or the player hides the HUD. */
+int32_t WiiSafe_roomNameSurface(Runner *runner)
+{
+	static int32_t obj = -2, var = -2, mode = -2, hud = -2;
+
+	if (!runner || !runner->vmContext || !global_on(runner, "opshowhud", &hud))
+		return -1;
+	if (obj == -2)
+		obj = Wii_objectIndex(runner, "oRoomNameHUD");
+	if (first_int(runner, obj, "displayMode", &mode) <= 0)
+		return -1;
+	return first_int(runner, obj, "rnh_surface", &var);
+}
+
 /* Where the HUD layer's right group (the map and the Metroid count) starts, or the layer's width when it shows neither:
  * draw_gui puts it at 250 + widescreen_space, past where its left group can reach. */
 int32_t WiiSafe_hudSplit(Runner *runner, int32_t width)

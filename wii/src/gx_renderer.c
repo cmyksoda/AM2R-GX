@@ -135,6 +135,7 @@ typedef struct {
 	int32_t composeId;
 	int32_t guiSurf; /* oControl's HUD layer, drawn inside the HUD margins */
 	int32_t timerSurf; /* oIGT's in-game timer, which sits under the HUD and moves with it */
+	int32_t nameSurf; /* Randovania's room name, under the HUD's left group and moving with it */
 	int32_t shPal, shGB; /* SHDR indices of the two shaders we do natively, -1 if absent */
 	int32_t palTpag; /* palette sprite bound with texture_set_stage while shPal is set */
 	int palIndex; /* column of the palette to replace with (the game always passes 1) */
@@ -2159,7 +2160,7 @@ static void gxInit(Renderer *renderer, DataWin *dataWin)
 	gx->currentTarget = HOST_TARGET;
 	gx->appSurfId = -1;
 	gx->composeId = -1;
-	gx->guiSurf = gx->timerSurf = -1;
+	gx->guiSurf = gx->timerSurf = gx->nameSurf = -1;
 	gx->shPal = gx->shGB = -1;
 	gx->palTpag = -1;
 	gx->palIndex = 1;
@@ -2472,6 +2473,7 @@ static void gxBeginFrame(Renderer *renderer, int32_t gameW, int32_t gameH, int32
 	WiiControls_frame(renderer->runner);
 	gx->guiSurf = WiiSafe_guiSurface(renderer->runner);
 	gx->timerSurf = WiiSafe_timerSurface(renderer->runner);
+	gx->nameSurf = WiiSafe_roomNameSurface(renderer->runner);
 	appId = renderer->runner->applicationSurfaceId;
 	if (appId >= 0)
 		gx_bind_surface(gx, appId, false);
@@ -3897,7 +3899,7 @@ static void gxDrawSurfaceColor(Renderer *renderer, int32_t surfaceID, int32_t sr
 	if (!s->exists)
 		return;
 	s->lastUsed = gx->frameCounter;
-	hud = surfaceID == gx->guiSurf || surfaceID == gx->timerSurf;
+	hud = surfaceID == gx->guiSurf || surfaceID == gx->timerSurf || surfaceID == gx->nameSurf;
 	if (gx->currentTarget == surfaceID)
 		gx_flush_target(gx);
 	if (srcWidth <= 0)
@@ -3906,12 +3908,16 @@ static void gxDrawSurfaceColor(Renderer *renderer, int32_t surfaceID, int32_t sr
 		srcHeight = s->h;
 	/* The HUD's two corner groups slide in from the sides, split where its right group starts: with every weapon
 	 * its left group runs past the middle, and a split there cut the power bomb icon in two. The timer's two bars
-	 * sit at its two ends, so it splits in the middle. */
+	 * sit at its two ends, so it splits in the middle. A long room name runs past the middle, so it stays whole. */
 	if (hud && !gx_hud_half && Overscan_marginH() > 0 && angleDeg == 0.0f) {
-		int32_t split = surfaceID == gx->timerSurf ? srcWidth / 2
-							   : WiiSafe_hudSplit(renderer->runner, srcLeft + srcWidth) - srcLeft,
-			mh = Overscan_marginH();
+		int32_t split, mh = Overscan_marginH();
 
+		if (surfaceID == gx->timerSurf)
+			split = srcWidth / 2;
+		else if (surfaceID == gx->nameSurf)
+			split = srcWidth;
+		else
+			split = WiiSafe_hudSplit(renderer->runner, srcLeft + srcWidth) - srcLeft;
 		if (split < 0)
 			split = 0;
 		gx_hud_half = true;
