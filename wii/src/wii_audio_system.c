@@ -48,6 +48,7 @@
 #define DECODE_FULL_CHUNKS 36             // ~940 ms: back to idle
 #define SFX_PRELOAD_BYTES (32u << 10)     // sounds this small (footsteps, ~1.9 MB in all) are read at boot and kept
 #define DECODE_NAP_US 4000
+#define LOAD_HOLD_UPDATES 2           // a room load, then the new room's first frame, run without a vsync wait
 #define BLOB_CACHE_BYTES (6u << 20)       // converted SFX kept for replay, shared by every voice playing them
 #define BLOB_BIG_BYTES (512u << 10)       // ambience-sized: re-read on each play; a power bomb (265 KB) stays cached
 #define DRAIN_UPDATES 3                   // updates a stopped voice must stay stopped before its buffer is freed
@@ -139,6 +140,8 @@ typedef struct {
     int32_t stoppedThisStep[WII_VOICES]; // SOND indices whose effect voices were stopped since the last update
     int stoppedCount;
     uint32_t undoneStops, undoneStarts, undoneLogged;
+    const int32_t* pendingRoom;     // the runner's: a room load is due at the end of this frame
+    uint32_t loadHold;
 } WiiAudioSystem;
 
 static AudioSystemVtable wiiAudioVtable;
@@ -600,8 +603,11 @@ static void streamsUpdate(WiiAudioSystem* a, float dt) {
         uint32_t fill = s->writeChunk - s->readChunk;
         if (fill < lowest) lowest = fill;
     }
-    if (lowest < DECODE_LOW_CHUNKS) decodeBoost(true);
+    // The idle decoder can't run under a room load that never waits: Randovania's unveiled sand starved ~0.8 s of music.
+    if (a->pendingRoom != nullptr && *a->pendingRoom >= 0) a->loadHold = LOAD_HOLD_UPDATES;
+    if (lowest < DECODE_LOW_CHUNKS || a->loadHold > 0) decodeBoost(true);
     else if (lowest >= DECODE_FULL_CHUNKS) decodeBoost(false);
+    if (a->loadHold > 0) a->loadHold--;
     if (++a->statFrames >= STREAM_STATS_FRAMES) {
         uint32_t starved = 0;
         int active = 0;
@@ -803,6 +809,10 @@ static bool wiiIsPlaying(AudioSystem* audio, int32_t idOrSound) {
 
 // Butterscotch derives audio_is_paused from !isPlaying, which can't work with GM's "paused still
 // counts as playing". AM2R's mus_resume gates on it, so patch 0010 routes the builtin here.
+void WiiAudio_followRoomLoads(AudioSystem* audio, const int32_t* pendingRoom) {
+    if (audio != nullptr && audio->vtable == &wiiAudioVtable) ((WiiAudioSystem*) audio)->pendingRoom = pendingRoom;
+}
+
 void WiiAudio_prefetch(AudioSystem* audio, int32_t soundIndex) {
     WiiAudioSystem* a = (WiiAudioSystem*) audio;
     DataWin* dw = a->dw;

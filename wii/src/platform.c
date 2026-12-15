@@ -18,6 +18,7 @@
 #include "hooks.h"
 #include "utils.h"
 #include "vm.h"
+#include "wii_audio_system.h"
 #include "wii_video.h"
 
 #include <stdlib.h>
@@ -401,6 +402,7 @@ void platformExit(void)
 void platformInitFunctions(Runner *runner)
 {
 	g_runner = runner;
+	WiiAudio_followRoomLoads(runner->audioSystem, &runner->pendingRoom);
 	WiiBinFiles_install(runner->fileSystem);
 	runner->setCursor = NULL;
 	runner->currentCursor = GML_CR_DEFAULT;
