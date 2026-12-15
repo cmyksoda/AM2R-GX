@@ -211,6 +211,13 @@ static u32 surf_bytes(int tw, int th)
 	return (u32)tw * (u32)th * SURF_BPP;
 }
 
+/* Tiled surfaces (AM2R's 2048x1024 pause map) keep RGB5A3 texels: 4 MB instead of RGBA8's 8, and what they draw comes
+ * from RGB5A3 pages anyway. */
+static u32 tile_bytes(int tw, int th)
+{
+	return (u32)tw * (u32)th * 2;
+}
+
 static u16 pack_rgb5a3(u8 r, u8 g, u8 b, u8 a)
 {
 	if (a >= 224)
@@ -234,17 +241,6 @@ static void unpack_rgb5a3(u16 p, u8 *r, u8 *g, u8 *b, u8 *a)
 }
 
 /* GX_TF_RGBA8 is 64 bytes per 4×4: AR plane then GB plane. */
-static void gx_rgba8_pset(u8 *texels, int texW, int x, int y, u8 r, u8 g, u8 b, u8 a)
-{
-	int o = ((y & 3) * 4 + (x & 3)) * 2;
-	u8 *tile = texels + (((y >> 2) * (texW >> 2) + (x >> 2)) * 64);
-
-	tile[o] = a;
-	tile[o + 1] = r;
-	tile[32 + o] = g;
-	tile[32 + o + 1] = b;
-}
-
 static void gx_rgba8_pget(const u8 *texels, int texW, int x, int y, u8 *r, u8 *g, u8 *b, u8 *a)
 {
 	int o = ((y & 3) * 4 + (x & 3)) * 2;
@@ -510,7 +506,7 @@ static void raster_flat(GxTile *t, GxPage *pg, int ox, int oy, int x0i, int y0i,
 			u8 cr, u8 cg, u8 cb, u8 ca)
 {
 	static int colSrc[SURF_TILE_W], colDst[SURF_TILE_W];
-	u8 *dst = (u8 *)t->texels;
+	u16 *dst = (u16 *)t->texels;
 	int y, i, n = x1i - x0i;
 	bool white = cr == 255 && cg == 255 && cb == 255 && ca == 255;
 
@@ -521,7 +517,7 @@ static void raster_flat(GxTile *t, GxPage *pg, int ox, int oy, int x0i, int y0i,
 	for (i = 0; i < n; i++) {
 		int lx = x0i + i - ox;
 
-		colDst[i] = (lx >> 2) * 64 + (lx & 3) * 2;
+		colDst[i] = (lx >> 2) * 16 + (lx & 3);
 		if (pg) {
 			float px = ((float)(x0i + i) + 0.5f - minx) / dx;
 			int tx = (int)(mixf(u0, u1, px) * (float)pg->texW);
@@ -535,7 +531,7 @@ static void raster_flat(GxTile *t, GxPage *pg, int ox, int oy, int x0i, int y0i,
 	}
 	for (y = y0i; y < y1i; y++) {
 		int ly = y - oy;
-		u8 *row = dst + (ly >> 2) * (t->texW >> 2) * 64 + (ly & 3) * 8;
+		u16 *row = dst + (ly >> 2) * (t->texW >> 2) * 16 + (ly & 3) * 4;
 		const u16 *src = NULL;
 
 		if (pg) {
@@ -549,7 +545,7 @@ static void raster_flat(GxTile *t, GxPage *pg, int ox, int oy, int x0i, int y0i,
 			src = pg->texels + (ty >> 2) * (pg->texW >> 2) * 16 + (ty & 3) * 4;
 		}
 		for (i = 0; i < n; i++) {
-			u8 *p = row + colDst[i];
+			u16 *p = row + colDst[i];
 			u8 vr = cr, vg = cg, vb = cb, va = ca;
 
 			if (src) {
@@ -571,15 +567,15 @@ static void raster_flat(GxTile *t, GxPage *pg, int ox, int oy, int x0i, int y0i,
 			if (va == 0)
 				continue;
 			if (va < 255) {
-				vr = (u8)((vr * va + p[1] * (255 - va)) / 255);
-				vg = (u8)((vg * va + p[32] * (255 - va)) / 255);
-				vb = (u8)((vb * va + p[33] * (255 - va)) / 255);
-				va = (u8)(va + (u16)p[0] * (255 - va) / 255);
+				u8 dr, dg, db, da;
+
+				unpack_rgb5a3(*p, &dr, &dg, &db, &da);
+				vr = (u8)((vr * va + dr * (255 - va)) / 255);
+				vg = (u8)((vg * va + dg * (255 - va)) / 255);
+				vb = (u8)((vb * va + db * (255 - va)) / 255);
+				va = (u8)(va + (u16)da * (255 - va) / 255);
 			}
-			p[0] = va;
-			p[1] = vr;
-			p[32] = vg;
-			p[33] = vb;
+			*p = pack_rgb5a3(vr, vg, vb, va);
 		}
 	}
 }
@@ -735,13 +731,13 @@ static void emit_quad(float x0, float y0, float x1, float y1, float x2, float y2
 					if (va < 255) {
 						u8 dr, dg, db, da;
 
-						gx_rgba8_pget((u8 *)t->texels, t->texW, lx, ly, &dr, &dg, &db, &da);
+						unpack_rgb5a3(((u16 *)t->texels)[gx_texel_off(t->texW, lx, ly)], &dr, &dg, &db, &da);
 						vr = (u8)((vr * va + dr * (255 - va)) / 255);
 						vg = (u8)((vg * va + dg * (255 - va)) / 255);
 						vb = (u8)((vb * va + db * (255 - va)) / 255);
 						va = (u8)(va + (u16)da * (255 - va) / 255);
 					}
-					gx_rgba8_pset((u8 *)t->texels, t->texW, lx, ly, vr, vg, vb, va);
+					((u16 *)t->texels)[gx_texel_off(t->texW, lx, ly)] = pack_rgb5a3(vr, vg, vb, va);
 				}
 			}
 			t->objReady = false;
@@ -1400,23 +1396,20 @@ static GxTile *gx_tile_at(GxSurf *s, int col, int row)
 /* Every texel of a tiled surface one color: each 4x4 block is 16 alpha/red pairs, then 16 green/blue pairs. */
 static void gx_tiles_fill(GxSurf *s, u8 r, u8 g, u8 b, u8 a)
 {
-	u32 ar = ((u32)a << 8 | r) * 0x10001u, gb = ((u32)g << 8 | b) * 0x10001u;
-	int i, k;
+	u16 v = pack_rgb5a3(r, g, b, a);
+	int i;
 
 	WiiVideo_settle();
 
 	for (i = 0; i < s->tilesX * s->tilesY; i++) {
 		GxTile *t = &s->tiles[i];
-		u32 *p, *end;
+		u16 *p, *end;
 
 		if (!t->texels)
 			continue;
-		end = (u32 *)t->texels + surf_bytes(t->texW, t->texH) / 4;
-		for (p = (u32 *)t->texels; p < end; p += 16)
-			for (k = 0; k < 8; k++) {
-				p[k] = ar;
-				p[8 + k] = gb;
-			}
+		end = (u16 *)t->texels + tile_bytes(t->texW, t->texH) / 2;
+		for (p = (u16 *)t->texels; p < end; p++)
+			*p = v;
 		t->objReady = false;
 	}
 }
@@ -1425,7 +1418,7 @@ static void gx_prep_tile_obj(GxTile *t)
 {
 	if (t->objReady || !t->texels)
 		return;
-	GX_InitTexObj(&t->obj, t->texels, (u16)t->texW, (u16)t->texH, SURF_TEX_FMT, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObj(&t->obj, t->texels, (u16)t->texW, (u16)t->texH, GX_TF_RGB5A3, GX_CLAMP, GX_CLAMP, GX_FALSE);
 	if (gx_cur)
 		gx_cur->texBound = false; /* the object may be the bound one */
 	GX_InitTexObjFilterMode(&t->obj, GX_NEAR, GX_NEAR);
@@ -1510,7 +1503,7 @@ static void gx_flush_target(GxRenderer *gx)
 			t = &s->tiles[i];
 			if (!t->texels)
 				continue;
-			DCFlushRange(t->texels, surf_bytes(t->texW, t->texH));
+			DCFlushRange(t->texels, tile_bytes(t->texW, t->texH));
 			t->objReady = false;
 		}
 		GX_InvalidateTexAll();
@@ -1845,7 +1838,7 @@ static bool gx_alloc_tiles(GxRenderer *gx, GxSurf *s, int32_t width, int32_t hei
 				ph = SURF_TILE_H;
 			t->texW = pad4(pw);
 			t->texH = pad4(ph);
-			t->texels = gx_surf_memalign(gx, surf_bytes(t->texW, t->texH));
+			t->texels = gx_surf_memalign(gx, tile_bytes(t->texW, t->texH));
 			if (!t->texels) {
 				n = tilesX * tilesY;
 				for (i = 0; i < n; i++)
@@ -1853,8 +1846,8 @@ static bool gx_alloc_tiles(GxRenderer *gx, GxSurf *s, int32_t width, int32_t hei
 				free(tiles);
 				return false;
 			}
-			memset(t->texels, 0, surf_bytes(t->texW, t->texH));
-			DCFlushRange(t->texels, surf_bytes(t->texW, t->texH));
+			memset(t->texels, 0, tile_bytes(t->texW, t->texH));
+			DCFlushRange(t->texels, tile_bytes(t->texW, t->texH));
 		}
 	}
 	s->tiles = tiles;
@@ -3775,7 +3768,7 @@ static void gx_tile_span(float *start, float *end, float tile, float lo, float h
 static bool gx_tile_pattern(GxRenderer *gx, int32_t tpagIndex, float xscale, float yscale, uint32_t color, float alpha,
 			    float startX, float endX, float startY, float endY)
 {
-	static u8 cell[PATTERN_MAX * PATTERN_MAX * 4];
+	static u16 cell[PATTERN_MAX * PATTERN_MAX];
 	TexturePageItem *tpag = &gx->base.dataWin->tpag.items[tpagIndex];
 	GxSurf *s = gx_tiled_target(gx);
 	GxPage *page;
@@ -3794,15 +3787,11 @@ static bool gx_tile_pattern(GxRenderer *gx, int32_t tpagIndex, float xscale, flo
 		return false;
 	for (j = 0; j < h; j++)
 		for (i = 0; i < w; i++) {
-			int tx = tpag->sourceX + i, ty = tpag->sourceY + j;
-			u8 r, g, b, a;
+			u16 p = page->texels[gx_texel_off(page->texW, tpag->sourceX + i, tpag->sourceY + j)];
 
-			unpack_rgb5a3(page->texels[((ty >> 2) * (page->texW >> 2) + (tx >> 2)) * 16 +
-						   (ty & 3) * 4 + (tx & 3)],
-				      &r, &g, &b, &a);
-			if (a != 255)
+			if (!(p & 0x8000))
 				return false;
-			gx_rgba8_pset(cell, w, i, j, r, g, b, a);
+			cell[gx_texel_off(w, i, j)] = p;
 		}
 	for (f = startX; f < endX; f += (float)w)
 		nx++;
@@ -3831,9 +3820,8 @@ static bool gx_tile_pattern(GxRenderer *gx, int32_t tpagIndex, float xscale, flo
 
 					if (x < xc0 || x >= xc1)
 						continue;
-					memcpy((u8 *)t->texels + (by * (t->texW / 4) + bx) * 64,
-					       cell + (((y - y0) / 4 % (h / 4)) * (w / 4) +
-						       (x - x0) / 4 % (w / 4)) * 64, 64);
+					memcpy((u16 *)t->texels + (by * (t->texW / 4) + bx) * 16,
+					       cell + (((y - y0) / 4 % (h / 4)) * (w / 4) + (x - x0) / 4 % (w / 4)) * 16, 32);
 				}
 			}
 			t->objReady = false;
@@ -4449,7 +4437,7 @@ void GxRenderer_memStats(uint32_t *surfCount, uint32_t *surfBytes, uint32_t *pag
 		if (sf->texels)
 			*surfBytes += surf_bytes(sf->texW, sf->texH);
 		for (t = 0; sf->tiles && t < sf->tilesX * sf->tilesY; t++)
-			*surfBytes += surf_bytes(sf->tiles[t].texW, sf->tiles[t].texH);
+			*surfBytes += tile_bytes(sf->tiles[t].texW, sf->tiles[t].texH);
 	}
 	for (i = 0; i < gx->pageCount; i++)
 		if (gx->pages[i].texels)
@@ -4535,8 +4523,8 @@ bool GxRenderer_surfacePixel(int32_t surfaceID, int x, int y, uint8_t rgba[4])
 
 		if (!t->texels)
 			return false;
-		gx_rgba8_pget((const u8 *)t->texels, t->texW, x % SURF_TILE_W, y % SURF_TILE_H,
-			      &rgba[0], &rgba[1], &rgba[2], &rgba[3]);
+		unpack_rgb5a3(((const u16 *)t->texels)[gx_texel_off(t->texW, x % SURF_TILE_W, y % SURF_TILE_H)], &rgba[0],
+			      &rgba[1], &rgba[2], &rgba[3]);
 		return true;
 	}
 	if (gx->currentTarget == surfaceID) {
