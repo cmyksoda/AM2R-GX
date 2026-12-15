@@ -12,15 +12,20 @@
 #include "wii_log.h"
 #include "wii_video.h"
 
+#include "binary_utils.h"
 #include "common.h"
 #include "data_win.h"
 #include "image_decoder.h"
+#include "instance.h"
 #include "log.h"
 #include "matrix_math.h"
 #include "renderer.h"
 #include "runner.h"
+#include "rvalue.h"
+#include "stb_ds.h"
 #include "text_utils.h"
 #include "utils.h"
+#include "vm.h"
 
 #include <gccore.h>
 #include <malloc.h>
@@ -865,6 +870,11 @@ static int16_t gx_wish[GX_WISH_MAX];
 static uint32_t gx_wishCount;
 /* Pages of a stream animation (the title): dead weight once their room is left. */
 static u8 gx_streamBits[PRELOAD_MAX_PAGES / 8];
+/* Pages the room's live instances draw that its preload doesn't know (a Draw event's draw_background_ext(bgA4PowerSwitch,
+ * ...)): the loader fetches them after the wishes, so one that shows up later in the room is there by then. */
+#define GX_ROOM_DRAW_MAX 8
+static int16_t gx_roomDraw[GX_ROOM_DRAW_MAX];
+static uint32_t gx_roomDrawCount;
 
 static bool gx_wished(uint32_t page)
 {
@@ -1289,7 +1299,7 @@ static void gx_prefetch(GxRenderer *gx, int32_t pageId)
 	while (!(gx_pf.texels = WiiMem_texAlloc(bytes))) {
 		v = gx_evict_victim(gx);
 		if (v == UINT32_MAX || gx->pages[v].lastUsed + PREFETCH_IDLE_FRAMES > gx->frameCounter ||
-		    (gx_wished(v) && gx_wished((uint32_t)pageId)) || !gx_evict_page(gx))
+		    gx_wished(v) || !gx_evict_page(gx))
 			return;
 	}
 	gx_pf.blob = (u8 *)malloc(txtr->blobSize);
@@ -1322,6 +1332,13 @@ static void gx_prefetch_wish(GxRenderer *gx)
 		page = &gx->pages[gx_wish[i]];
 		if (!page->loaded && !page->loading && !page->failed) {
 			gx_prefetch(gx, gx_wish[i]);
+			return;
+		}
+	}
+	for (i = 0; i < gx_roomDrawCount; i++) {
+		page = &gx->pages[gx_roomDraw[i]];
+		if (!page->loaded && !page->loading && !page->failed) {
+			gx_prefetch(gx, gx_roomDraw[i]);
 			return;
 		}
 	}
@@ -2325,6 +2342,188 @@ static void gx_want_bgnd(DataWin *dw, u8 *want, int32_t bgIndex)
 		gx_want_tpag(dw, want, dw->bgnd.backgrounds[bgIndex].tpagIndex);
 }
 
+/* The pages of one sprite or background, or -1 past two: a stream animation (the title's) is fetched its own way. */
+static int gx_item_pages(DataWin *dw, bool sprite, int32_t index, int16_t out[2])
+{
+	const int32_t *tpags;
+	uint32_t f, frames = 1;
+	int n = 0;
+
+	if (sprite) {
+		if (index < 0 || (uint32_t)index >= dw->sprt.count || !dw->sprt.sprites[index].tpagIndices)
+			return 0;
+		tpags = dw->sprt.sprites[index].tpagIndices;
+		frames = dw->sprt.sprites[index].textureCount;
+	} else {
+		if (index < 0 || (uint32_t)index >= dw->bgnd.count)
+			return 0;
+		tpags = &dw->bgnd.backgrounds[index].tpagIndex;
+	}
+	for (f = 0; f < frames; f++) {
+		int16_t page;
+
+		if (tpags[f] < 0 || (uint32_t)tpags[f] >= dw->tpag.count)
+			continue;
+		page = dw->tpag.items[tpags[f]].texturePageId;
+		if (page < 0 || (n > 0 && out[0] == page) || (n > 1 && out[1] == page))
+			continue;
+		if (n == 2)
+			return -1;
+		out[n++] = page;
+	}
+	return n;
+}
+
+#define DRAW_PAGES_MAX 4
+static int16_t (*gx_drawPages)[DRAW_PAGES_MAX];
+static u8 *gx_drawPageCount, *gx_drawRead;
+
+static void gx_add_draw_pages(uint32_t obj, const int16_t *pages, int n)
+{
+	int i, k;
+
+	for (i = 0; i < n; i++) {
+		for (k = 0; k < gx_drawPageCount[obj] && gx_drawPages[obj][k] != pages[i]; k++)
+			;
+		if (k == gx_drawPageCount[obj] && k < DRAW_PAGES_MAX)
+			gx_drawPages[obj][gx_drawPageCount[obj]++] = pages[i];
+	}
+}
+
+/* Each builtin draw call whose first argument, the last one pushed, is a constant adds that sprite's or background's
+ * pages. True when the code also runs the parent's event. */
+static bool gx_scan_draw_code(DataWin *dw, uint32_t obj, int32_t codeId)
+{
+	static const char *const sprites[] = { "draw_sprite", "draw_sprite_ext", "draw_sprite_part", "draw_sprite_part_ext",
+					       "draw_sprite_stretched", "draw_sprite_stretched_ext", "draw_sprite_tiled",
+					       "draw_sprite_tiled_ext", "draw_sprite_general", "draw_sprite_pos" };
+	static const char *const backgrounds[] = { "draw_background", "draw_background_ext", "draw_background_part",
+						   "draw_background_part_ext", "draw_background_stretched",
+						   "draw_background_stretched_ext", "draw_background_tiled",
+						   "draw_background_tiled_ext", "draw_background_general" };
+	static const u8 operandBytes[16] = { [GML_TYPE_DOUBLE] = 8, [GML_TYPE_INT64] = 8, [GML_TYPE_FLOAT] = 4,
+					     [GML_TYPE_INT32] = 4, [GML_TYPE_BOOL] = 4, [GML_TYPE_VARIABLE] = 4,
+					     [GML_TYPE_STRING] = 4 };
+	CodeEntry *code;
+	const uint8_t *base;
+	uint32_t ip = 0, instr, f;
+	int32_t value = 0;
+	bool constant = false, inherits = false;
+
+	if (codeId < 0 || (uint32_t)codeId >= dw->code.count || !dw->bytecodeBuffer)
+		return false;
+	code = &dw->code.entries[codeId];
+	base = dw->bytecodeBuffer + (code->bytecodeAbsoluteOffset - dw->bytecodeBufferBase);
+	while (ip + 4 <= code->length) {
+		const uint8_t *operand = base + ip + 4;
+		uint8_t op, type;
+
+		instr = BinaryUtils_readUint32(base + ip);
+		op = (uint8_t)(instr >> 24);
+		type = (instr >> 16) & 0xF;
+		ip += 4 + ((instr & 0x40000000) ? operandBytes[type] : 0);
+		if ((op == OP_PUSHI || op == OP_PUSH) && type == GML_TYPE_INT16) {
+			value = (int16_t)(instr & 0xFFFF);
+			constant = true;
+			continue;
+		}
+		if (op == OP_PUSH && type == GML_TYPE_INT32) {
+			value = BinaryUtils_readInt32(operand);
+			constant = true;
+			continue;
+		}
+		if (op == OP_CONV)
+			continue;
+		if (op == OP_CALL && (f = BinaryUtils_readUint32(operand)) < dw->func.functionCount) {
+			const char *name = dw->func.functions[f].name;
+			int16_t pages[2];
+			size_t k;
+			int n;
+
+			if (name && strcmp(name, "event_inherited") == 0)
+				inherits = true;
+			for (k = 0; constant && name && k < sizeof sprites / sizeof sprites[0]; k++)
+				if (strcmp(name, sprites[k]) == 0 && (n = gx_item_pages(dw, true, value, pages)) > 0)
+					gx_add_draw_pages(obj, pages, n);
+			for (k = 0; constant && name && k < sizeof backgrounds / sizeof backgrounds[0]; k++)
+				if (strcmp(name, backgrounds[k]) == 0 && (n = gx_item_pages(dw, false, value, pages)) > 0)
+					gx_add_draw_pages(obj, pages, n);
+		}
+		constant = false;
+	}
+	return inherits;
+}
+
+/* An object's Draw-event pages, with its parent's when it has no Draw event of its own or calls event_inherited. */
+static void gx_read_draw_pages(DataWin *dw, uint32_t obj, int depth)
+{
+	GameObject *o = &dw->objt.objects[obj];
+	ObjectEventList *list = &o->eventLists[EVENT_DRAW];
+	bool inherits = list->eventCount == 0;
+	uint32_t e, a;
+
+	if (gx_drawRead[obj])
+		return;
+	gx_drawRead[obj] = 1;
+	for (e = 0; e < list->eventCount; e++)
+		for (a = 0; a < list->events[e].actionCount; a++)
+			inherits |= gx_scan_draw_code(dw, obj, list->events[e].actions[a].codeId);
+	if (inherits && o->parentId >= 0 && (uint32_t)o->parentId < dw->objt.count && depth < 32) {
+		gx_read_draw_pages(dw, (uint32_t)o->parentId, depth + 1);
+		gx_add_draw_pages(obj, gx_drawPages[o->parentId], gx_drawPageCount[o->parentId]);
+	}
+}
+
+/* What the room's live, visible instances draw that the preload didn't fetch: their sprites (a door the randomizer
+ * swapped) and the pages their Draw events name. Persistent ones (Samus, the HUD) are the wishes' job. */
+static void gx_note_room_draws(GxRenderer *gx, const u8 *want)
+{
+	Runner *runner = gx->base.runner;
+	DataWin *dw = gx->base.dataWin;
+	uint32_t i, k, count = dw->objt.count;
+	int16_t pages[DRAW_PAGES_MAX + 2];
+	int n, j;
+
+	if (!gx_drawPages) {
+		gx_drawPages = calloc(count ? count : 1, sizeof *gx_drawPages);
+		gx_drawPageCount = calloc(count ? count : 1, 1);
+		gx_drawRead = calloc(count ? count : 1, 1);
+	}
+	if (!gx_drawPages || !gx_drawPageCount || !gx_drawRead || !runner->instances)
+		return;
+	for (i = 0; i < (uint32_t)arrlen(runner->instances); i++) {
+		Instance *inst = runner->instances[i];
+
+		if (!inst->active || inst->destroyed || !inst->visible || inst->persistent || inst->objectIndex < 0 ||
+		    (uint32_t)inst->objectIndex >= count)
+			continue;
+		gx_read_draw_pages(dw, (uint32_t)inst->objectIndex, 0);
+		n = gx_drawPageCount[inst->objectIndex];
+		memcpy(pages, gx_drawPages[inst->objectIndex], (size_t)n * sizeof pages[0]);
+		if ((j = gx_item_pages(dw, true, inst->spriteIndex, pages + n)) > 0)
+			n += j;
+		for (j = 0; j < n; j++) {
+			int16_t p = pages[j];
+
+			if (p < 0 || (uint32_t)p >= gx->pageCount || (want[p >> 3] & (1 << (p & 7))) ||
+			    gx->pages[p].loaded || (gx_streamBits[p >> 3] & (1 << (p & 7))))
+				continue;
+			for (k = 0; k < gx_roomDrawCount && gx_roomDraw[k] != p; k++)
+				;
+			if (k == gx_roomDrawCount && gx_roomDrawCount < GX_ROOM_DRAW_MAX)
+				gx_roomDraw[gx_roomDrawCount++] = p;
+		}
+	}
+	if (gx_roomDrawCount) {
+		char line[64];
+		int m = 0;
+
+		for (k = 0; k < gx_roomDrawCount && m < (int)sizeof line - 6; k++)
+			m += snprintf(line + m, sizeof line - m, " %d", gx_roomDraw[k]);
+		logInfo("GX: room %d draws pages%s, fetched ahead\n", runner->currentRoomIndex, line);
+	}
+}
+
 /* Every page the room's backgrounds, tiles and placed objects sit on, loaded before its first frame:
  * a page pulled mid-play is a quarter-second hitch. Objects spawned later still load on demand. */
 static void gx_preload_room(GxRenderer *gx)
@@ -2340,6 +2539,7 @@ static void gx_preload_room(GxRenderer *gx)
 	if (!runner || runner->currentRoomIndex == lastRoom)
 		return;
 	lastRoom = runner->currentRoomIndex;
+	gx_roomDrawCount = 0;
 	for (i = 0; i < gx->pageCount && i < PRELOAD_MAX_PAGES; i++)
 		if (gx_streamBits[i >> 3] & (1 << (i & 7)))
 			gx->pages[i].lastUsed = 0;
@@ -2376,6 +2576,7 @@ static void gx_preload_room(GxRenderer *gx)
 	if (n)
 		logInfo("GX: preload room %d: %u pages in %.1f ms\n", lastRoom, n,
 			ticks_to_microsecs(gettime() - t0) / 1000.0);
+	gx_note_room_draws(gx, want);
 	/* A room change is already a pause, and a freeze log only survives a power-off once it is on the card. */
 	WiiLog_sync();
 }
