@@ -13,6 +13,7 @@ HOOKS ?= 1
 JOBS ?= $(shell nproc)
 VERSION ?= $(shell sed -n 's/^.define AM2R_GX_VERSION "\([^"]*\)".*/\1/p' wii/src/main.c)
 META ?= wii/hbc/meta.xml
+META_RANDO ?= wii/hbc/meta-rando.xml
 WII_SD := $(DOLPHIN_USER)/Load/WiiSDSync
 WII_CMAKE_FLAGS := \
 	-DCMAKE_TOOLCHAIN_FILE="$(CURDIR)/wii/cmake/wii.cmake" \
@@ -184,12 +185,17 @@ sd-pack:
 
 # The release zip: the DOL built without test hooks (its symbols must say so), meta.xml at the same version, the
 # patch kit and the licenses, as dist/am2r-gx-VERSION.zip. The ELF stays beside it to read a crash dump's addresses.
-# The -update zip holds only boot.dol and meta.xml, the files a release changes, for players who already have the game.
+# The -update zip holds only boot.dol and meta.xml, the files a release changes, for players who already have the game,
+# and a meta.xml for a Randovania copy in apps/am2r-rando/ (the README's name for it).
 REL := dist/package-$(VERSION)/am2r-gx-$(VERSION)/apps/am2r
 UPD := dist/package-$(VERSION)/am2r-gx-$(VERSION)-update/apps/am2r
+UPD_RANDO := dist/package-$(VERSION)/am2r-gx-$(VERSION)-update/apps/am2r-rando
 release:
 	@test ! -e dist/am2r-gx-$(VERSION).zip || { echo "dist/am2r-gx-$(VERSION).zip exists: bump AM2R_GX_VERSION"; exit 1; }
 	@grep -q "<version>$(VERSION)</version>" $(META) || { echo "$(META) is not version $(VERSION)"; exit 1; }
+	@test "$$(grep -E '<(version|release_date)>' $(META))" = \
+		"$$(grep -E '<(version|release_date)>' $(META_RANDO))" || \
+		{ echo "$(META_RANDO) has another version or release date than $(META)"; exit 1; }
 	@test -f dist/apps/am2r/patch/data.xdelta || { echo "no patch kit in dist/apps/am2r/patch: make patchkit"; exit 1; }
 	$(MAKE) wii HOOKS=0 WII_BUILD=build/wii-release
 	@! $(DEVKITPPC)/bin/powerpc-eabi-nm build/wii-release/butterscotch | grep -q -e " T Wii_hooksBoot" -e NetLog_init || \
@@ -203,8 +209,9 @@ release:
 	cp wii/src/xdelta3/LICENSE $(REL)/LICENSE-xdelta3.txt
 	rsync -a dist/apps/am2r/patch $(REL)/
 	cd dist/package-$(VERSION) && zip -qr ../am2r-gx-$(VERSION).zip am2r-gx-$(VERSION)
-	mkdir -p $(UPD)
+	mkdir -p $(UPD) $(UPD_RANDO)
 	cp $(REL)/boot.dol $(REL)/meta.xml $(UPD)/
+	cp $(META_RANDO) $(UPD_RANDO)/meta.xml
 	cd dist/package-$(VERSION) && zip -qr ../am2r-gx-$(VERSION)-update.zip am2r-gx-$(VERSION)-update
 	cp build/wii-release/butterscotch dist/am2r-gx-$(VERSION).elf
 	@sha1sum dist/am2r-gx-$(VERSION).zip dist/am2r-gx-$(VERSION)-update.zip $(REL)/boot.dol
