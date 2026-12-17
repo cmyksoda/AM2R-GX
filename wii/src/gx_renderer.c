@@ -1395,7 +1395,6 @@ static GxTile *gx_tile_at(GxSurf *s, int col, int row)
 	return &s->tiles[row * s->tilesX + col];
 }
 
-/* Every texel of a tiled surface one color: each 4x4 block is 16 alpha/red pairs, then 16 green/blue pairs. */
 static void gx_tiles_fill(GxSurf *s, u8 r, u8 g, u8 b, u8 a)
 {
 	u16 v = pack_rgb5a3(r, g, b, a);
