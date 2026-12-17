@@ -24,7 +24,7 @@ Saves live in `/apps/am2r/save/` in the game's own format.
 
 ## Updating
 
-From release 1.2.4 and onwards, two `.zip` files are listed on the release page. The `.zip` with `-update` appended to it only contains the new `boot.dol` and `meta.xml`, the only files required for players migrating from a previous version.
+From release 1.2.4 and onwards, two `.zip` files are listed on the release page. The `.zip` with `-update` appended to it only contains the new `boot.dol` and `meta.xml`, the only files required for players migrating from a previous version. Copy its `apps/am2r/` folder into `/apps/` on your SD card or USB drive, over the old one. To update a Randovania copy too, see [Randovania](#randovania).
 
 ## Controls
 
@@ -76,7 +76,10 @@ A game patched by [Randovania](https://randovania.org/)'s AM2R randomizer runs o
 2. On Windows, add an empty file named `AM2R.exe` to that folder. Randovania only checks that the file exists. On Linux and macOS, Randovania expects a different folder layout, which hasn't been tried with AM2R GX.
 3. In Randovania, choose that folder as the AM2R input folder, and export the game to a new folder.
 4. On the SD card or USB drive, copy `apps/am2r/` to a new folder, such as `apps/am2r-rando/`. Copy everything from the export into its `game/` folder, replacing the files there.
-5. Start that copy from the Homebrew Channel. To tell the two apart, you can change the name in its `meta.xml`.
+5. Copy `meta.xml` from the update zip's `apps/am2r-rando/` folder into the copy, replacing its own. The Homebrew Channel then lists the copy as AM2R GX Rando.
+6. Start that copy from the Homebrew Channel.
+
+To update the copy, copy `boot.dol` from the update zip's `apps/am2r/` folder and `meta.xml` from its `apps/am2r-rando/` folder into `apps/am2r-rando/`. The game and saves in the copy stay.
 
 ## Credits
 
