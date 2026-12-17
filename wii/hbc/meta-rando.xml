@@ -2,8 +2,8 @@
 <app version="1">
   <name>AM2R GX Rando</name>
   <coder>cmyksoda</coder>
-  <version>1.4.0</version>
-  <release_date>20261208</release_date>
+  <version>1.4.1</version>
+  <release_date>20261217</release_date>
   <short_description>Randomized AM2R 1.5.5 on Wii!</short_description>
   <long_description>
 AM2R GX Rando is a copy of AM2R GX that plays a game patched by Randovania's AM2R randomizer, from its own game/ folder. Its saves go in mod_saves/AM2R_RDV/, apart from the normal saves. The README at github.com/cmyksoda/AM2R-GX has the setup steps. Hold HOME, or X + B + Start on a GameCube controller, to quit.
