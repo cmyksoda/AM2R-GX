@@ -731,7 +731,8 @@ static void emit_quad(float x0, float y0, float x1, float y1, float x2, float y2
 					if (va < 255) {
 						u8 dr, dg, db, da;
 
-						unpack_rgb5a3(((u16 *)t->texels)[gx_texel_off(t->texW, lx, ly)], &dr, &dg, &db, &da);
+						unpack_rgb5a3(((u16 *)t->texels)[gx_texel_off(t->texW, lx, ly)],
+							      &dr, &dg, &db, &da);
 						vr = (u8)((vr * va + dr * (255 - va)) / 255);
 						vg = (u8)((vg * va + dg * (255 - va)) / 255);
 						vb = (u8)((vb * va + db * (255 - va)) / 255);
@@ -866,8 +867,9 @@ static int16_t gx_wish[GX_WISH_MAX];
 static uint32_t gx_wishCount;
 /* Pages of a stream animation (the title): dead weight once their room is left. */
 static u8 gx_streamBits[PRELOAD_MAX_PAGES / 8];
-/* Pages the room's live instances draw that its preload doesn't know (a Draw event's draw_background_ext(bgA4PowerSwitch,
- * ...)): the loader fetches them after the wishes, so one that shows up later in the room is there by then. */
+/* Pages the room's live instances draw that its preload doesn't know (a Draw event's
+ * draw_background_ext(bgA4PowerSwitch, ...)): the loader fetches them after the wishes, so one that shows up later in
+ * the room is there by then. */
 #define GX_ROOM_DRAW_MAX 8
 static int16_t gx_roomDraw[GX_ROOM_DRAW_MAX];
 static uint32_t gx_roomDrawCount;
@@ -2387,8 +2389,9 @@ static void gx_add_draw_pages(uint32_t obj, const int16_t *pages, int n)
  * pages. True when the code also runs the parent's event. */
 static bool gx_scan_draw_code(DataWin *dw, uint32_t obj, int32_t codeId)
 {
-	static const char *const sprites[] = { "draw_sprite", "draw_sprite_ext", "draw_sprite_part", "draw_sprite_part_ext",
-					       "draw_sprite_stretched", "draw_sprite_stretched_ext", "draw_sprite_tiled",
+	static const char *const sprites[] = { "draw_sprite", "draw_sprite_ext", "draw_sprite_part",
+					       "draw_sprite_part_ext", "draw_sprite_stretched",
+					       "draw_sprite_stretched_ext", "draw_sprite_tiled",
 					       "draw_sprite_tiled_ext", "draw_sprite_general", "draw_sprite_pos" };
 	static const char *const backgrounds[] = { "draw_background", "draw_background_ext", "draw_background_part",
 						   "draw_background_part_ext", "draw_background_stretched",
@@ -2439,7 +2442,8 @@ static bool gx_scan_draw_code(DataWin *dw, uint32_t obj, int32_t codeId)
 				if (strcmp(name, sprites[k]) == 0 && (n = gx_item_pages(dw, true, value, pages)) > 0)
 					gx_add_draw_pages(obj, pages, n);
 			for (k = 0; constant && name && k < sizeof backgrounds / sizeof backgrounds[0]; k++)
-				if (strcmp(name, backgrounds[k]) == 0 && (n = gx_item_pages(dw, false, value, pages)) > 0)
+				if (strcmp(name, backgrounds[k]) == 0 &&
+				    (n = gx_item_pages(dw, false, value, pages)) > 0)
 					gx_add_draw_pages(obj, pages, n);
 		}
 		constant = false;
@@ -3821,7 +3825,8 @@ static bool gx_tile_pattern(GxRenderer *gx, int32_t tpagIndex, float xscale, flo
 					if (x < xc0 || x >= xc1)
 						continue;
 					memcpy((u16 *)t->texels + (by * (t->texW / 4) + bx) * 16,
-					       cell + (((y - y0) / 4 % (h / 4)) * (w / 4) + (x - x0) / 4 % (w / 4)) * 16, 32);
+					       cell + (((y - y0) / 4 % (h / 4)) * (w / 4) +
+						       (x - x0) / 4 % (w / 4)) * 16, 32);
 				}
 			}
 			t->objReady = false;
@@ -4523,8 +4528,8 @@ bool GxRenderer_surfacePixel(int32_t surfaceID, int x, int y, uint8_t rgba[4])
 
 		if (!t->texels)
 			return false;
-		unpack_rgb5a3(((const u16 *)t->texels)[gx_texel_off(t->texW, x % SURF_TILE_W, y % SURF_TILE_H)], &rgba[0],
-			      &rgba[1], &rgba[2], &rgba[3]);
+		unpack_rgb5a3(((const u16 *)t->texels)[gx_texel_off(t->texW, x % SURF_TILE_W, y % SURF_TILE_H)],
+			      &rgba[0], &rgba[1], &rgba[2], &rgba[3]);
 		return true;
 	}
 	if (gx->currentTarget == surfaceID) {

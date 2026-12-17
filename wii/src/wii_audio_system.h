@@ -13,7 +13,8 @@ bool WiiAudio_isPaused(AudioSystem* audio, int32_t idOrSound);
 /* Reads and converts an embedded sound now, so its first play doesn't wait on the card. */
 void WiiAudio_prefetch(AudioSystem* audio, int32_t soundIndex);
 
-/* The runner's pendingRoom: while a room load is due, the music decoder outranks the game so the load can't starve it. */
+/* The runner's pendingRoom: while a room load is due, the music decoder outranks the game so the load can't
+ * starve it. */
 void WiiAudio_followRoomLoads(AudioSystem* audio, const int32_t* pendingRoom);
 
 #endif
